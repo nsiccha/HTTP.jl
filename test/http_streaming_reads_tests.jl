@@ -35,7 +35,7 @@ end
 
 @testset "HTTP/1 streaming reads return before a withheld body remainder" begin
     for framing in (
-        "Content-Length: 5\r\n\r\n",
+        "Content-Length: 5\r\nConnection: close\r\n\r\n",
         "Content-Length: 1000000000\r\n\r\n",
         "Transfer-Encoding: chunked\r\n\r\n100000\r\n",
         # Even the CRLF after an otherwise complete chunk can be withheld.
