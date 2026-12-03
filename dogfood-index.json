@@ -3,14 +3,14 @@
   "line": {
     "repo": "nsiccha/HTTP.jl",
     "ref": "dogfood",
-    "sha": "6f7e117f4adabfaa180db7ba0df0ed3de0b630d1"
+    "sha": "1cd57c58a1dbf0f58aec4d418455d124af8e7362"
   },
   "upstream": {
     "repo": "JuliaWeb/HTTP.jl",
     "ref": "master",
-    "sha": "81afc05e2cb11a806fa93a07b0cda4333f86eb17"
+    "sha": "9e5fcace0791799ec73ea1b69ed19cf85373796f"
   },
-  "prepared_at": "2026-11-21T11:47:28Z",
+  "prepared_at": "2026-12-03T05:16:26Z",
   "problems": [
     {
       "id": "unnamed-form-data",
@@ -39,11 +39,21 @@
             ]
           }
         ],
-        "why_together": "The first-parent change of this merge (git cherry-pick -m 1) is the complete fix against the recorded upstream base. It reconciles the parser documentation, release metadata and regression tests with the newer upstream code. The original topic commit applies to 2.15.2."
+        "why_together": "The first-parent change of merge 21b98f8c2a341faac2619358bef6df3855f37c9f (git cherry-pick -m 1) is the multipart fix prepared against its historical first parent 751eb0883651a6d88fe958cf74b98958e73f223f. The original topic commit applies to 2.15.2. The current dogfood line retains this policy on HTTP 2.17.1."
       },
       "depends_on": [],
       "requires": [],
       "validation": [
+        {
+          "base": "9e5fcace0791799ec73ea1b69ed19cf85373796f",
+          "julia": "1.10.12",
+          "result": "passed",
+          "tests": [
+            "test/http_multipart_tests.jl",
+            "test/http_server_http1_tests.jl"
+          ],
+          "detail": "438 multipart and 643 HTTP/1 server checks passed on Linux. Tested dogfood commit 1cd57c58a1dbf0f58aec4d418455d124af8e7362."
+        },
         {
           "base": "81afc05e2cb11a806fa93a07b0cda4333f86eb17",
           "result": "passed",
@@ -70,6 +80,55 @@
         "body": "HTTP 2.16 on Julia 1.10.12 documents that an unnamed field in a multipart form is skipped (#1569, #1571). An application that needs to validate the complete form cannot distinguish a missing field from one the parser discarded.\n\n**Example.** In memory, pass a form containing two text parts to `HTTP.parse_multipart_form`. Give one part the field name `message` and omit the name parameter from the other. The result contains only `message`. A strict caller expects the parser to report the incomplete form. An explicitly empty field name is a separate case.\n\n**Fork behavior.** The form-data parser reports a missing disposition or name. An explicitly empty name is accepted, and ordinary headerless multipart/mixed data still parses. An opt-in strict mode could provide that signal to upstream callers while preserving the documented default.",
         "prepared_at": "2026-11-18T12:00:08Z"
       }
+    },
+    {
+      "id": "streaming-prefix-reads",
+      "role": "fix",
+      "title": "Return HTTP/1 streaming prefixes without waiting for the rest of the body",
+      "summary": "Small reads can wait for an internal 8192-byte refill despite enough response payload already being available. This affects large declared Content-Length bodies and chunks. HTTP/1 body readers now return available payload bytes; chunk terminators remain validated on the next read.",
+      "repairs": [],
+      "upstream_refs": [],
+      "fix": {
+        "branch": "dogfood",
+        "originals": [
+          "99f2bbb941eaf04e7db975fc81ecb57f249c9f30",
+          "1cd57c58a1dbf0f58aec4d418455d124af8e7362"
+        ],
+        "commits": [
+          {
+            "sha": "99f2bbb941eaf04e7db975fc81ecb57f249c9f30",
+            "title": "Return available HTTP/1 body bytes without waiting for a full buffer",
+            "original": []
+          },
+          {
+            "sha": "1cd57c58a1dbf0f58aec4d418455d124af8e7362",
+            "title": "Close the complete-body control connection after its response",
+            "original": []
+          }
+        ],
+        "why_together": "The first commit changes both HTTP/1 body-reader paths, adds regressions and release metadata; the second makes the complete-body test control close its connection. These commits build on the dogfood merge of upstream HTTP 2.17.1 and preserve its separate multipart parsing policy."
+      },
+      "depends_on": [],
+      "requires": [],
+      "validation": [
+        {
+          "base": "9e5fcace0791799ec73ea1b69ed19cf85373796f",
+          "julia": "1.10.12",
+          "result": "passed",
+          "tests": [
+            "test/http_streaming_reads_tests.jl",
+            "test/test_policy_tests.jl",
+            "test/http1_wire_tests.jl",
+            "test/http_client_transport_tests.jl",
+            "test/http_client_tests.jl",
+            "test/http_server_http1_tests.jl",
+            "test/http_multipart_tests.jl",
+            "test/http_client_proxy_tests.jl",
+            "test/http2_client_tests.jl"
+          ],
+          "detail": "3,338 checks passed on Linux: 55 new streaming, 1 test-policy, 218 HTTP/1 wire, 330 client transport, 1,105 client, 643 HTTP/1 server, 438 multipart, 188 proxy and 360 HTTP/2 client. The reporter reproduction also returned 1234 for all three framing cases, where unpatched HTTP 2.17.1 timed out for the large Content-Length and chunk. Tested dogfood commit 1cd57c58a1dbf0f58aec4d418455d124af8e7362. This is the affected-file set, not the complete HTTP test suite."
+        }
+      ]
     }
   ]
 }
