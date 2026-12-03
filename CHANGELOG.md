@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.17.2] - 2026-12-03
+
+### Fixed
+- HTTP/1 streaming body reads return available payload bytes without waiting to
+  fill an internal buffer. Small reads, including gzip and deflate decoded
+  reads, can finish while a peer withholds the rest of a large response.
+  Chunk payloads are returned before waiting for their trailing CRLF; subsequent
+  reads still validate framing, trailers and premature EOF.
+
 ### Changed on the dogfood branch
 - Multipart form parsing rejects unnamed form-data parts. An explicitly empty field name is accepted.
 

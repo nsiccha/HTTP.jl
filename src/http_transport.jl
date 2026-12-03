@@ -1504,6 +1504,19 @@ function Base.readbytes!(reader::_ConnReader, dst::AbstractVector{UInt8}, nb::In
     return total
 end
 
+function _blocking_readbytes!(reader::_ConnReader, dst::AbstractVector{UInt8}, nb::Integer=length(dst))
+    target = min(Int(nb), length(dst))
+    target <= 0 && return 0
+    available = _conn_reader_available(reader)
+    if available == 0
+        available = _fill_conn_reader!(reader)
+    end
+    n = min(available, target)
+    copyto!(dst, 1, reader.buf, reader.next, n)
+    reader.next += n
+    return n
+end
+
 @inline function _read_u8(reader::_ConnReader)::UInt8
     if _conn_reader_available(reader) > 0
         b = @inbounds reader.buf[reader.next]
@@ -1809,6 +1822,8 @@ function body_closed(body::H1Body)::Bool
 end
 
 function _read_next_h1_chunk!(body::H1Body)::Nothing
+    # Defer the preceding chunk's CRLF until the next body read.
+    body.remaining == -1 && _consume_crlf(body.reader)
     line = _readline_crlf(body.reader, body.max_line_bytes)
     size = _parse_chunk_size(line)
     if size == 0
@@ -1852,8 +1867,8 @@ function body_read!(body::H1Body, dst::AbstractVector{UInt8})::Int
                 return 0
             end
             to_read = min(Int64(length(dst)), body.remaining)
-            n = _read_exact!(body.reader, dst, to_read)
-            n == to_read || throw(ParseError("truncated fixed-length HTTP/1 body"))
+            n = _read_body_bytes!(body.reader, dst, to_read)
+            n > 0 || throw(ParseError("truncated fixed-length HTTP/1 body"))
             body.remaining -= n
             body.remaining == 0 && _finish_h1_body!(body)
             return n
@@ -1862,22 +1877,22 @@ function body_read!(body::H1Body, dst::AbstractVector{UInt8})::Int
                 _finish_h1_body!(body)
                 return 0
             end
-            body.remaining == 0 && _read_next_h1_chunk!(body)
+            body.remaining <= 0 && _read_next_h1_chunk!(body)
             if body.done
                 _finish_h1_body!(body)
                 return 0
             end
             to_read = min(Int64(length(dst)), body.remaining)
-            n = _read_exact!(body.reader, dst, to_read)
-            n == to_read || throw(ParseError("truncated chunked HTTP/1 body"))
+            n = _read_body_bytes!(body.reader, dst, to_read)
+            n > 0 || throw(ParseError("truncated chunked HTTP/1 body"))
             body.remaining -= n
             if body.remaining == 0
-                _consume_crlf(body.reader)
+                body.remaining = -1
             end
             return n
         elseif body.kind == _H1_BODY_EOF
             n = try
-                readbytes!(body.reader, dst, length(dst))
+                _blocking_readbytes!(body.reader, dst, length(dst))
             catch err
                 err isa EOFError || rethrow(err)
                 0

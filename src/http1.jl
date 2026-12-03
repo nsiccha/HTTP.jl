@@ -336,12 +336,12 @@ function _content_length_allowed_for_status(status::Integer)::Bool
     return _body_allowed_for_status(status)
 end
 
-function _read_exact!(io::IO, dst::AbstractVector{UInt8}, nbytes::Integer)::Int
+function _read_body_bytes!(io::IO, dst::AbstractVector{UInt8}, nbytes::Integer)::Int
     nbytes < 0 && throw(ArgumentError("nbytes must be >= 0"))
     nbytes == 0 && return 0
     nbytes <= length(dst) || throw(ArgumentError("nbytes must be <= destination length"))
     try
-        n = readbytes!(io, dst, Int(nbytes))
+        n = _blocking_readbytes!(io, dst, Int(nbytes))
         return n
     catch err
         err isa EOFError && throw(ParseError("unexpected EOF while reading HTTP/1 body"))
@@ -393,6 +393,9 @@ end
 
 function _read_next_chunk!(body::ChunkedBody)
     body.done && return nothing
+    # -1 means the previous payload ended; its CRLF belongs to this read, so
+    # delivering that payload never waits for the following framing bytes.
+    body.chunk_remaining == -1 && _consume_crlf(body.io)
     # Chunked framing is a tiny state machine: parse the next size line, switch
     # into payload-reading mode, and after a zero-sized chunk parse trailers
     # instead of more body bytes.
@@ -419,8 +422,8 @@ function body_read!(body::FixedLengthBody, dst::Vector{UInt8})::Int
     isempty(dst) && return 0
     body.remaining <= 0 && return 0
     to_read = min(Int64(length(dst)), body.remaining)
-    n = _read_exact!(body.io, dst, to_read)
-    n == to_read || throw(ParseError("truncated fixed-length HTTP/1 body"))
+    n = _read_body_bytes!(body.io, dst, to_read)
+    n > 0 || throw(ParseError("truncated fixed-length HTTP/1 body"))
     body.remaining -= n
     return n
 end
@@ -429,7 +432,7 @@ function body_read!(body::EOFBody, dst::Vector{UInt8})::Int
     body_closed(body) && return 0
     isempty(dst) && return 0
     try
-        return readbytes!(body.io, dst, length(dst))
+        return _blocking_readbytes!(body.io, dst, length(dst))
     catch err
         err isa EOFError && return 0
         rethrow(err)
@@ -440,14 +443,14 @@ function body_read!(body::ChunkedBody, dst::Vector{UInt8})::Int
     body_closed(body) && return 0
     isempty(dst) && return 0
     body.done && return 0
-    body.chunk_remaining == 0 && _read_next_chunk!(body)
+    body.chunk_remaining <= 0 && _read_next_chunk!(body)
     body.done && return 0
     to_read = min(Int64(length(dst)), body.chunk_remaining)
-    n = _read_exact!(body.io, dst, to_read)
-    n == to_read || throw(ParseError("truncated chunked HTTP/1 body"))
+    n = _read_body_bytes!(body.io, dst, to_read)
+    n > 0 || throw(ParseError("truncated chunked HTTP/1 body"))
     body.chunk_remaining -= n
     if body.chunk_remaining == 0
-        _consume_crlf(body.io)
+        body.chunk_remaining = -1
     end
     return n
 end
