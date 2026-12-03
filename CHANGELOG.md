@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed on the dogfood branch
 - Multipart form parsing rejects unnamed form-data parts. An explicitly empty field name is accepted.
 
+## [v2.17.1] - 2026-12-01
+
+### Fixed
+- The warning for a proxy environment variable that does not parse passes the
+  parse error as `exception` instead of printing it into the message, so a
+  `--trim=safe` program that compiles log records in passes the verifier.
+  Loggers show the error as before. ([#1580])
+
+## [v2.17.0] - 2026-12-01
+
 ### Added
 - `WebSockets.listen!`, `WebSockets.serve!`, `WebSockets.listen`, and
   `WebSockets.Server` take `invokelatest = true`, as the HTTP server functions
@@ -32,6 +42,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `HEAD` request over HTTP/2 to a `streamhandler` server no longer logs
   `server handler error` or resets the stream after its head; the missing
   body was checked against the response's `Content-Length`. ([#1578])
+- A pooled connection that sat idle while the machine was suspended or asleep,
+  such as a suspended Fly.io Machine, is no longer reused as if it were fresh.
+  Idle time was measured only by the monotonic clock, which stops during a
+  suspend on Linux, so after a long suspend a dead connection could pass the
+  `idle_timeout_ns` check and a request sent on it waited for its read
+  timeout. Idle time now counts the wall clock too. ([#1583])
 
 ## [v2.16.0] - 2026-11-13
 
@@ -1501,7 +1517,9 @@ See changes for 0.9.15: this release is equivalent to 0.9.15 with [#752] reverte
   `HTTP.request` and friends ([#619]).
 
 
-[Unreleased]: https://github.com/JuliaWeb/HTTP.jl/compare/v2.16.0...HEAD
+[Unreleased]: https://github.com/JuliaWeb/HTTP.jl/compare/v2.17.1...HEAD
+[v2.17.1]: https://github.com/JuliaWeb/HTTP.jl/compare/v2.17.0...v2.17.1
+[v2.17.0]: https://github.com/JuliaWeb/HTTP.jl/compare/v2.16.0...v2.17.0
 [v2.16.0]: https://github.com/JuliaWeb/HTTP.jl/compare/v2.15.3...v2.16.0
 [v2.15.3]: https://github.com/JuliaWeb/HTTP.jl/compare/v2.15.2...v2.15.3
 [v2.15.2]: https://github.com/JuliaWeb/HTTP.jl/compare/v2.15.1...v2.15.2
@@ -1899,3 +1917,5 @@ See changes for 0.9.15: this release is equivalent to 0.9.15 with [#752] reverte
 [#1576]: https://github.com/JuliaWeb/HTTP.jl/issues/1576
 [#1577]: https://github.com/JuliaWeb/HTTP.jl/issues/1577
 [#1578]: https://github.com/JuliaWeb/HTTP.jl/issues/1578
+[#1580]: https://github.com/JuliaWeb/HTTP.jl/issues/1580
+[#1583]: https://github.com/JuliaWeb/HTTP.jl/issues/1583
