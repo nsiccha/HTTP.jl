@@ -3,14 +3,14 @@
   "line": {
     "repo": "nsiccha/HTTP.jl",
     "ref": "dogfood",
-    "sha": "1cd57c58a1dbf0f58aec4d418455d124af8e7362"
+    "sha": "08901c1400b6fec0b4b743ef60a79c07ac4a01c4"
   },
   "upstream": {
     "repo": "JuliaWeb/HTTP.jl",
     "ref": "master",
-    "sha": "9e5fcace0791799ec73ea1b69ed19cf85373796f"
+    "sha": "c0707c0614794bfe989c1852819f6dc931f18c80"
   },
-  "prepared_at": "2026-12-03T05:16:26Z",
+  "prepared_at": "2026-12-05T12:19:47Z",
   "problems": [
     {
       "id": "unnamed-form-data",
@@ -39,11 +39,22 @@
             ]
           }
         ],
-        "why_together": "The first-parent change of merge 21b98f8c2a341faac2619358bef6df3855f37c9f (git cherry-pick -m 1) is the multipart fix prepared against its historical first parent 751eb0883651a6d88fe958cf74b98958e73f223f. The original topic commit applies to 2.15.2. The current dogfood line retains this policy on HTTP 2.17.1."
+        "why_together": "The first-parent change of merge 21b98f8c2a341faac2619358bef6df3855f37c9f (git cherry-pick -m 1) is the multipart fix prepared against its historical first parent 751eb0883651a6d88fe958cf74b98958e73f223f. The original topic commit applies to 2.15.2. The current dogfood line retains this policy on upstream master after HTTP 2.17.1."
       },
       "depends_on": [],
       "requires": [],
       "validation": [
+        {
+          "base": "c0707c0614794bfe989c1852819f6dc931f18c80",
+          "julia": "1.10.12",
+          "result": "passed",
+          "tests": [
+            "test/http_multipart_tests.jl",
+            "test/http_server_http1_tests.jl",
+            "test/http2_server_tests.jl"
+          ],
+          "detail": "All 1,565 checks in the three files passed on Linux (438 multipart, 661 HTTP/1 server, 466 HTTP/2 server). The indexed first-parent fix applied to upstream master with conflicts only in the release metadata (CHANGELOG.md and Project.toml), and its code and tests are those of the tested tree. Tested dogfood commit 08901c1400b6fec0b4b743ef60a79c07ac4a01c4."
+        },
         {
           "base": "9e5fcace0791799ec73ea1b69ed19cf85373796f",
           "julia": "1.10.12",
@@ -85,14 +96,15 @@
       "id": "streaming-prefix-reads",
       "role": "fix",
       "title": "Return HTTP/1 streaming prefixes without waiting for the rest of the body",
-      "summary": "Small reads can wait for an internal 8192-byte refill despite enough response payload already being available. This affects large declared Content-Length bodies and chunks. HTTP/1 body readers now return available payload bytes; chunk terminators remain validated on the next read.",
+      "summary": "Small reads can wait for an internal 8192-byte refill despite enough response payload already being available. This affects large declared Content-Length bodies and chunks. HTTP/1 body readers now return available payload bytes; chunk terminators remain validated on the next read. Inside an HTTP/1 server stream handler, `readbytes!(stream, buf, n)` likewise returns the request body bytes that have arrived instead of waiting for all `n`, as HTTP/2 request bodies already do.",
       "repairs": [],
       "upstream_refs": [],
       "fix": {
         "branch": "dogfood",
         "originals": [
           "99f2bbb941eaf04e7db975fc81ecb57f249c9f30",
-          "1cd57c58a1dbf0f58aec4d418455d124af8e7362"
+          "1cd57c58a1dbf0f58aec4d418455d124af8e7362",
+          "08901c1400b6fec0b4b743ef60a79c07ac4a01c4"
         ],
         "commits": [
           {
@@ -104,13 +116,38 @@
             "sha": "1cd57c58a1dbf0f58aec4d418455d124af8e7362",
             "title": "Close the complete-body control connection after its response",
             "original": []
+          },
+          {
+            "sha": "08901c1400b6fec0b4b743ef60a79c07ac4a01c4",
+            "title": "Note the server stream readbytes! change in the v2.17.2 changelog",
+            "original": []
           }
         ],
-        "why_together": "The first commit changes both HTTP/1 body-reader paths, adds regressions and release metadata; the second makes the complete-body test control close its connection. These commits build on the dogfood merge of upstream HTTP 2.17.1 and preserve its separate multipart parsing policy."
+        "why_together": "The first commit changes both HTTP/1 body-reader paths, adds regressions and release metadata; the second makes the complete-body test control close its connection. The third adds the changelog line for the server-side effect on `readbytes!`. The first two were written on upstream HTTP 2.17.1. On upstream master c0707c0614794bfe989c1852819f6dc931f18c80 they meet one conflict in src/http1.jl, where upstream added `_set_head_response_content_length!` directly above the function the fix renames to `_read_body_bytes!`; keeping both gives the tested code. They preserve the branch's separate multipart parsing policy."
       },
       "depends_on": [],
       "requires": [],
       "validation": [
+        {
+          "base": "c0707c0614794bfe989c1852819f6dc931f18c80",
+          "julia": "1.10.12",
+          "result": "passed",
+          "tests": [
+            "test/http_streaming_reads_tests.jl",
+            "test/test_policy_tests.jl",
+            "test/http_core_tests.jl",
+            "test/http1_wire_tests.jl",
+            "test/http_multipart_tests.jl",
+            "test/http_websocket_server_tests.jl",
+            "test/http_client_transport_tests.jl",
+            "test/http_client_proxy_tests.jl",
+            "test/http_client_tests.jl",
+            "test/http_server_http1_tests.jl",
+            "test/http2_client_tests.jl",
+            "test/http2_server_tests.jl"
+          ],
+          "detail": "4,412 checks passed on Linux: 55 streaming, 1 test-policy, 457 core, 218 HTTP/1 wire, 438 multipart, 97 WebSocket server, 343 client transport, 188 proxy, 1,105 client, 661 HTTP/1 server, 383 HTTP/2 client, 466 HTTP/2 server. The reporter reproduction returned 1234 for all three framing cases (a 5-byte Content-Length, a 1,000,000,000-byte Content-Length and a chunk of 0x100000 bytes, each with only 5 bytes sent). These are the files of the previous validation plus the three test files this upstream merge changed that it did not cover (core, WebSocket server, HTTP/2 server), not the complete HTTP test suite. Tested dogfood commit 08901c1400b6fec0b4b743ef60a79c07ac4a01c4."
+        },
         {
           "base": "9e5fcace0791799ec73ea1b69ed19cf85373796f",
           "julia": "1.10.12",
@@ -128,7 +165,12 @@
           ],
           "detail": "3,338 checks passed on Linux: 55 new streaming, 1 test-policy, 218 HTTP/1 wire, 330 client transport, 1,105 client, 643 HTTP/1 server, 438 multipart, 188 proxy and 360 HTTP/2 client. The reporter reproduction also returned 1234 for all three framing cases, where unpatched HTTP 2.17.1 timed out for the large Content-Length and chunk. Tested dogfood commit 1cd57c58a1dbf0f58aec4d418455d124af8e7362. This is the affected-file set, not the complete HTTP test suite."
         }
-      ]
+      ],
+      "draft": {
+        "title": "HTTP/1 streaming reads wait for 8192 bytes or the end of the body instead of returning data that has arrived (worked in 1.11)",
+        "body": "On an HTTP/1 connection, a read from the stream that `HTTP.open` passes to its block does not return until 8192 body bytes have arrived or the body is complete (for a chunked body, the current chunk). Bytes that have already arrived are held back until then. A fixed-length body under 8 KiB is therefore handed over in one piece when it is complete, and a longer one in 8 KiB steps. `readbytes!`, `read(stream, UInt8)`, `readavailable` and `eof` all wait this way.\n\nHTTP 1.11.1 returns the bytes as they arrive.\n\nThis shows whenever a server sends a body more slowly than the client wants to consume it: output streamed as it is produced, a long poll, or a client that needs only the first bytes of a large or slow response.\n\n## Reproducer\n\nThe server sends the response head and five body bytes, then stays silent with the connection open. The client asks for four bytes.\n\n```julia\nusing HTTP, Sockets\n\n# Serve one response: the head and the first five body bytes, then nothing more\n# while the connection stays open. Print what a 4-byte read returns within 2 s.\nfunction probe(headers, body_start)\n    server = listen(ip\"127.0.0.1\", 0)\n    port = getsockname(server)[2]\n    sent = Channel{TCPSocket}(1)\n    @async begin\n        sock = accept(server)\n        while !isempty(readline(sock)) end      # read the request head\n        write(sock, \"HTTP/1.1 200 OK\\r\\n$headers\\r\\n\\r\\n$body_start\")\n        put!(sent, sock)\n    end\n    got = Channel{String}(1)\n    client = @async try\n        HTTP.open(\"GET\", \"http://127.0.0.1:$port\"; retry=false) do stream\n            buf = zeros(UInt8, 4)\n            n = readbytes!(stream, buf, 4)\n            put!(got, String(buf[1:n]))\n        end\n    catch                                       # the server closes mid-body below\n    end\n    sock = take!(sent)                          # the five bytes have been sent\n    status = timedwait(() -> isready(got), 2)\n    println(rpad(headers, 28), status === :ok ? \"read $(repr(take!(got)))\" : \"still blocked after 2 s\")\n    close(sock); close(server); wait(client)\nend\n\nprintln(\"HTTP \", pkgversion(HTTP), \", Julia \", VERSION)\nprobe(\"Content-Length: 5\", \"12345\")                     # the complete body\nprobe(\"Content-Length: 10000\", \"12345\")                 # 9995 bytes still to come\nprobe(\"Transfer-Encoding: chunked\", \"2710\\r\\n12345\")    # one 10000-byte chunk\nprobe(\"Connection: close\", \"12345\")                     # body ends when the server closes\n```\n\nOn `master` at fb283dcd1f1db29606c007e0bd8dd74c4493a6bb (Reseau 1.7.2, Linux):\n\n```\nHTTP 2.17.1, Julia 1.10.12\nContent-Length: 5           read \"1234\"\nContent-Length: 10000       still blocked after 2 s\nTransfer-Encoding: chunked  still blocked after 2 s\nConnection: close           still blocked after 2 s\n```\n\nHTTP 1.11.1 prints `read \"1234\"` on all four lines.\n\nThe loop from the [streaming guide](https://github.com/JuliaWeb/HTTP.jl/blob/fb283dcd1f1db29606c007e0bd8dd74c4493a6bb/docs/src/guides/client.md#streaming-responses) (`while !eof(stream)` around `readavailable(stream)`) waits in the same way. For a 30-byte `Content-Length` body that the server sends as three 10-byte pieces one second apart, `readavailable` returns once, with all 30 bytes, after 2 seconds. On 1.11.1 it returns three times with 10 bytes each, as the pieces arrive.\n\n## Cause\n\n`HTTP.open` reads the body through `_BodyIO`, which refills its 8192-byte buffer with a single `body_read!` call ([`_fill_bodyio!`](https://github.com/JuliaWeb/HTTP.jl/blob/fb283dcd1f1db29606c007e0bd8dd74c4493a6bb/src/http_client.jl#L1601-L1611)). For HTTP/1 that is [`body_read!(::H1Body, dst)`](https://github.com/JuliaWeb/HTTP.jl/blob/fb283dcd1f1db29606c007e0bd8dd74c4493a6bb/src/http_transport.jl#L1835-L1866):\n\n- The fixed-length and chunked branches ask `_read_exact!` for `min(length(dst), body.remaining)` bytes and throw a truncated-body error on anything less. `_read_exact!` calls `readbytes!` on the connection reader, which [loops](https://github.com/JuliaWeb/HTTP.jl/blob/fb283dcd1f1db29606c007e0bd8dd74c4493a6bb/src/http_transport.jl#L1469-L1491) until it has that many bytes or the connection ends.\n- The close-delimited branch calls the same `readbytes!` for `length(dst)` bytes.\n\nSo each refill waits for `min(8192, bytes left in the body or chunk)`. The chunked branch also reads a chunk's trailing CRLF before it returns the chunk's last bytes.\n\nThe HTTP/2 readers copy what is buffered and wait only when nothing is ([client](https://github.com/JuliaWeb/HTTP.jl/blob/fb283dcd1f1db29606c007e0bd8dd74c4493a6bb/src/http2_client.jl#L1950-L1953), [server](https://github.com/JuliaWeb/HTTP.jl/blob/fb283dcd1f1db29606c007e0bd8dd74c4493a6bb/src/http2_server.jl#L608-L610)). The request-body readers in [`src/http1.jl`](https://github.com/JuliaWeb/HTTP.jl/blob/fb283dcd1f1db29606c007e0bd8dd74c4493a6bb/src/http1.jl#L428-L464) follow the HTTP/1 pattern.\n\n## Possible fix\n\n[`_blocking_readbytes!`](https://github.com/JuliaWeb/HTTP.jl/blob/fb283dcd1f1db29606c007e0bd8dd74c4493a6bb/src/http_core.jl#L1262-L1281) already has the contract a refill needs: wait for at least one byte, then return what is there. It needs a method for the connection reader, `_ConnReader`. The four cases above then return at once when the HTTP/1 `body_read!` methods\n\n- read with it instead of `_read_exact!` or `readbytes!`,\n- accept any positive count for a fixed-length or chunked body (no bytes before the declared length is still a truncated body), and\n- read a chunk's trailing CRLF at the start of the next read instead of the end of this one.\n\n`readbytes!(stream, buf, n)` on a client stream still fills `n` bytes, because `readbytes!(::_BodyIO, ...)` loops over refills.\n\nOne effect to decide on: `readbytes!(stream, buf, n)` in an HTTP/1 server stream handler makes one `body_read!` call ([`_server_readbytes!`](https://github.com/JuliaWeb/HTTP.jl/blob/fb283dcd1f1db29606c007e0bd8dd74c4493a6bb/src/http_server_streams.jl#L220-L237)). With this change it returns fewer than `n` bytes when fewer have arrived, which the HTTP/2 request-body reader linked above already does. If it should fill `n`, `_server_readbytes!` needs a loop.\n\nThis change is on a fork, with tests for each framing and for gzip and deflate bodies: https://github.com/nsiccha/HTTP.jl/commit/99f2bbb941eaf04e7db975fc81ecb57f249c9f30, plus a one-line test follow-up, https://github.com/nsiccha/HTTP.jl/commit/1cd57c58a1dbf0f58aec4d418455d124af8e7362. With it the reproducer prints `read \"1234\"` four times. It was written on top of 2.17.1 and conflicts with `master` in `src/http1.jl`, next to `_read_exact!`, so it needs porting rather than a cherry-pick.\n\n---\n\nWritten with Claude Code (Claude Fable 5.2), which also ran the reproducer on the versions named above.\n",
+        "prepared_at": "2026-12-03T09:56:52Z"
+      }
     }
   ]
 }
