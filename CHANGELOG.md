@@ -55,6 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed on the dogfood branch
 - Multipart form parsing rejects unnamed form-data parts. An explicitly empty field name is accepted.
+- Inside an HTTP/1 server stream handler, `readbytes!(stream, buf, n)` returns
+  the request body bytes that have arrived instead of waiting for all `n`, as
+  HTTP/2 request bodies already do. A handler that needs exactly `n` bytes reads
+  until it has them or `eof(stream)`.
 
 ## [v2.17.1] - 2026-12-01
 
