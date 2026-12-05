@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A `HEAD` response whose handler returns an empty body no longer claims
+  `Content-Length: 0`. The handler's own `Content-Length` header is kept, and
+  without one the response has no `Content-Length` (RFC 9110 §8.6). A handler
+  that returns the full `GET` body still gets that body's length. This applies
+  to `serve!` and `streamhandler`, over HTTP/1 and HTTP/2. ([#1581])
+- An HTTP/1 request with a body no longer waits about 1.3 ms before its
+  response is read. The client polled every millisecond for its upload task to
+  write the request head; it now writes the head itself, and only the body is
+  written by the upload task. A request with `Expect: 100-continue` also sends
+  its body as soon as `100 Continue` arrives, instead of up to a millisecond
+  later. ([#1582])
+- An HTTP/2 request with a timeout (`request_timeout`, `read_idle_timeout`,
+  `response_header_timeout`, or `write_idle_timeout`) no longer waits up to a
+  millisecond extra each time it waits for its response headers, a body chunk,
+  or flow-control credit: a small request took about 1.2 ms instead of 0.1 ms,
+  and a 1 MiB transfer 20 to 40 ms instead of 2 to 4 ms. These waits polled every
+  millisecond and now wake as soon as the data arrives. The same holds for an
+  HTTP/2 server's response writes with `write_timeout`, and for an HTTP/1
+  request with a timeout that waits for a connection at `max_conns_per_host`.
+  ([#1588])
+- An HTTP/2 request that starts at the moment its connection closes after the
+  server stops sending no longer waits forever for a response. The request could
+  open its stream after the connection had checked that all streams were done
+  and before it was marked closed, so nothing ever ended that stream. Such a
+  request now fails at once with `HTTP/2 connection is closed`. ([#1588])
+- The HTTP/2 client checks response DATA against the stream receive window it
+  advertised. It failed a stream only once more than 256 KiB of the body sat
+  unread, so a server that overran the window (65535 bytes by default) by less
+  was accepted, and whether an overrun was caught depended on how fast the body
+  was read. DATA padding counts against the window too (RFC 9113 §6.9.1), and a
+  stream buffers at most its window. ([#1589])
+- Closing a WebSocket no longer takes about 50 ms when the peer answers the
+  close frame at once. `close` checked for the answer every 50 ms; it now wakes
+  as soon as the answer arrives, and still gives up after 5 s. This applies to
+  clients and to server handlers. ([#1593])
+
 ## [v2.17.2] - 2026-12-03
 
 ### Fixed
@@ -1927,4 +1964,9 @@ See changes for 0.9.15: this release is equivalent to 0.9.15 with [#752] reverte
 [#1577]: https://github.com/JuliaWeb/HTTP.jl/issues/1577
 [#1578]: https://github.com/JuliaWeb/HTTP.jl/issues/1578
 [#1580]: https://github.com/JuliaWeb/HTTP.jl/issues/1580
+[#1581]: https://github.com/JuliaWeb/HTTP.jl/issues/1581
+[#1582]: https://github.com/JuliaWeb/HTTP.jl/issues/1582
 [#1583]: https://github.com/JuliaWeb/HTTP.jl/issues/1583
+[#1588]: https://github.com/JuliaWeb/HTTP.jl/issues/1588
+[#1589]: https://github.com/JuliaWeb/HTTP.jl/issues/1589
+[#1593]: https://github.com/JuliaWeb/HTTP.jl/issues/1593
