@@ -3,14 +3,14 @@
   "line": {
     "repo": "nsiccha/HTTP.jl",
     "ref": "dogfood",
-    "sha": "08901c1400b6fec0b4b743ef60a79c07ac4a01c4"
+    "sha": "40f0158274e82a6a83845b9a612d286c6451025a"
   },
   "upstream": {
     "repo": "JuliaWeb/HTTP.jl",
     "ref": "master",
-    "sha": "c0707c0614794bfe989c1852819f6dc931f18c80"
+    "sha": "2581f3d261f3176b0b08d161bd6bfeb411a499a3"
   },
-  "prepared_at": "2026-12-05T12:19:47Z",
+  "prepared_at": "2026-12-12T19:44:11Z",
   "problems": [
     {
       "id": "unnamed-form-data",
@@ -44,6 +44,17 @@
       "depends_on": [],
       "requires": [],
       "validation": [
+        {
+          "base": "2581f3d261f3176b0b08d161bd6bfeb411a499a3",
+          "tests": [
+            "test/http_multipart_tests.jl",
+            "test/http_server_http1_tests.jl",
+            "test/http2_server_tests.jl"
+          ],
+          "result": "passed",
+          "detail": "1573 checks passed across 3 files. Replaying the HTTP fixes on the new upstream tip reproduced the merge tree after resolving the release metadata and HTTP/1 helper changes. Tested dogfood commit 40f0158274e82a6a83845b9a612d286c6451025a.",
+          "julia": "1.10.12"
+        },
         {
           "base": "c0707c0614794bfe989c1852819f6dc931f18c80",
           "julia": "1.10.12",
@@ -128,6 +139,28 @@
       "depends_on": [],
       "requires": [],
       "validation": [
+        {
+          "base": "2581f3d261f3176b0b08d161bd6bfeb411a499a3",
+          "tests": [
+            "test/http_streaming_reads_tests.jl",
+            "test/test_policy_tests.jl",
+            "test/http_core_tests.jl",
+            "test/http1_wire_tests.jl",
+            "test/http_multipart_tests.jl",
+            "test/http_websocket_server_tests.jl",
+            "test/http_client_transport_tests.jl",
+            "test/http_client_proxy_tests.jl",
+            "test/http_client_tests.jl",
+            "test/http_server_http1_tests.jl",
+            "test/http2_client_tests.jl",
+            "test/http2_server_tests.jl",
+            "test/http2_refused_stream_retry_tests.jl",
+            "Loopback reproduction for short, large and chunked responses"
+          ],
+          "result": "passed",
+          "detail": "4503 checks passed across 13 files. All three loopback reads returned 1234 before the sender closed, including the incomplete billion-byte response and incomplete chunk. Tested dogfood commit 40f0158274e82a6a83845b9a612d286c6451025a.",
+          "julia": "1.10.12"
+        },
         {
           "base": "c0707c0614794bfe989c1852819f6dc931f18c80",
           "julia": "1.10.12",
