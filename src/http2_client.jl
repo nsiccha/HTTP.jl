@@ -38,6 +38,14 @@ function Base.showerror(io::IO, err::H2GoAwayError)
     return nothing
 end
 
+# Thrown on the client pool's path when the connection took no stream for a
+# request: it had closed, failed, or stopped taking streams. Nothing of the
+# request was sent, so the pool may send it on another connection; `err` is the
+# error to report otherwise.
+struct _H2StreamNotOpenedError <: Exception
+    err::Exception
+end
+
 # RFC 9113 §7 error codes (0x0–0xd).
 const _H2_ERROR_CODE_NAMES = (
     "NO_ERROR", "PROTOCOL_ERROR", "INTERNAL_ERROR", "FLOW_CONTROL_ERROR",
@@ -296,13 +304,21 @@ function _write_frame_h2_threadsafe!(conn::H2Connection, frame::AbstractFrame, w
     return nothing
 end
 
-# Writes pre-encoded request DATA frame bytes under the connection write lock.
-# A failed write can leave part of a frame on the wire, so it fails the
-# connection; other upload failures end only their own stream.
-function _write_bytes_h2_threadsafe!(conn::H2Connection, bytes::AbstractVector{UInt8}, write_deadline_ns::Int64)
+# Whether a request's write deadline (0: none) has passed.
+@inline _h2_write_deadline_passed(write_deadline_ns::Int64)::Bool =
+    write_deadline_ns != 0 && Int64(time_ns()) >= write_deadline_ns
+
+# Writes pre-encoded request DATA frame bytes under the connection write lock
+# and returns `true`, or `false` without writing when the request's deadline
+# passed while it waited for the lock. A failed write can leave part of a frame
+# on the wire, so it fails the connection; other upload failures end only their
+# own stream.
+function _write_bytes_h2_threadsafe!(conn::H2Connection, bytes::AbstractVector{UInt8}, write_deadline_ns::Int64)::Bool
     try
         lock(conn.write_lock)
         try
+            # The socket's deadline would fail the write before a byte went out.
+            _h2_write_deadline_passed(write_deadline_ns) && return false
             _set_h2_write_deadline!(conn, write_deadline_ns)
             _write_all_h2!(conn, bytes)
         finally
@@ -311,6 +327,20 @@ function _write_bytes_h2_threadsafe!(conn::H2Connection, bytes::AbstractVector{U
     catch err
         _fail_h2_connection!(conn, ProtocolError("HTTP/2 write failed", err::Exception))
         rethrow()
+    end
+    return true
+end
+
+# Gives back send window reserved for DATA that was not sent.
+function _return_send_window!(conn::H2Connection, stream_id::UInt32, nbytes::Int)
+    lock(conn.state_lock)
+    try
+        conn.conn_send_window += nbytes
+        haskey(conn.stream_send_window, stream_id) &&
+            (conn.stream_send_window[stream_id] += nbytes)
+        notify(conn.window_condition; all=true)
+    finally
+        unlock(conn.state_lock)
     end
     return nothing
 end
@@ -409,7 +439,10 @@ function _write_data_frames_h2!(conn::H2Connection, stream_id::UInt32, request::
         _encode_header_bytes!(framebuf, FrameHeader(chunk_len, FRAME_DATA,
             end_stream && final_chunk ? FLAG_END_STREAM : UInt8(0), stream_id))
         copyto!(framebuf, 10, data, offset, chunk_len)
-        _write_bytes_h2_threadsafe!(conn, @view(framebuf[1:(9 + chunk_len)]), write_deadline_ns)
+        if !_write_bytes_h2_threadsafe!(conn, @view(framebuf[1:(9 + chunk_len)]), write_deadline_ns)
+            _return_send_window!(conn, stream_id, chunk_len)
+            throw(IOPoll.DeadlineExceededError())
+        end
         offset += chunk_len
     end
     return true
@@ -746,7 +779,7 @@ function _try_register_stream_locked!(conn::H2Connection, claimed::Bool=false)::
 end
 
 """
-    _register_stream_and_send_headers!(conn, request, headers) -> H2StreamState
+    _register_stream_and_send_headers!(conn, request, headers; pending_slot_claimed=false, pooled=false) -> H2StreamState
 
 Allocate a fresh client stream id and emit the initial HEADERS (+ optional
 END_STREAM) frames for it as a single atomic step on the wire.
@@ -762,12 +795,17 @@ Concurrency-stream limits are honored by waiting for a slot OUTSIDE
 `write_lock` so the read loop can keep draining frames (and the body reader
 can release its window updates). After acquiring `write_lock` we re-check the
 slot; if a competing task burned it first, we drop `write_lock` and retry.
+
+With `pooled`, a connection that takes no stream (closed, failed, or draining
+after GOAWAY or `_retire_h2_if_unanswered!`) throws `_H2StreamNotOpenedError`
+wrapping the reason, so the client pool can send the request elsewhere.
 """
 function _register_stream_and_send_headers!(
     conn::H2Connection,
     request::Request,
     headers::Vector{HeaderField};
     pending_slot_claimed::Bool=false,
+    pooled::Bool=false,
 )::H2StreamState
     end_stream = request.body isa EmptyBody
     write_deadline_ns = _request_write_deadline_ns(request)
@@ -777,6 +815,7 @@ function _register_stream_and_send_headers!(
     # longer own it.
     pending_owned = pending_slot_claimed
     success = false
+    opened = false
     try
         while true
             _wait_for_stream_slot!(conn, request)
@@ -785,9 +824,15 @@ function _register_stream_and_send_headers!(
             try
                 (@atomic :acquire conn.closed) && throw(ProtocolError("HTTP/2 connection is closed"))
                 conn.conn_error === nothing || throw(conn.conn_error::ProtocolError)
+                # A deadline that passed while the request waited for the lock
+                # fails only the request: the write would fail before a byte
+                # went out, and the HPACK encoder must not move for a block that
+                # is never sent, or the connection would have to fail.
+                _h2_write_deadline_passed(write_deadline_ns) && throw(IOPoll.DeadlineExceededError())
                 stream_state = _try_register_stream_locked!(conn, pending_owned)
                 if stream_state !== nothing
                     pending_owned = false
+                    opened = true
                     try
                         header_block = encode_header_block(conn.encoder, headers)
                         _write_h2_header_block_locked!(
@@ -813,6 +858,13 @@ function _register_stream_and_send_headers!(
             # Slot was burned by another task between `_wait_for_stream_slot!`
             # and our write_lock acquisition; wait for one to free and retry.
         end
+    catch err
+        # Before a stream exists, only the connection's refusals throw these;
+        # a deadline or cancellation ends the request.
+        if pooled && !opened && (err isa ProtocolError || err isa H2GoAwayError)
+            throw(_H2StreamNotOpenedError(err::Exception))
+        end
+        rethrow()
     finally
         if !success && pending_owned
             _release_h2_pending_slot!(conn)
@@ -1677,7 +1729,8 @@ function _write_request_body_h2!(conn::H2Connection, stream_id::UInt32, request:
         end
         _h2_send_closed(conn, stream_id) && return false
         end_frame = _encode_header_bytes(FrameHeader(0, FRAME_DATA, FLAG_END_STREAM, stream_id))
-        _write_bytes_h2_threadsafe!(conn, end_frame, _request_write_deadline_ns(request))
+        _write_bytes_h2_threadsafe!(conn, end_frame, _request_write_deadline_ns(request)) ||
+            throw(IOPoll.DeadlineExceededError())
         return true
     finally
         @try_ignore body_close!(request.body)
@@ -2029,6 +2082,10 @@ function _wait_stream_headers!(conn::H2Connection, state::H2StreamState, deadlin
     return nothing
 end
 
+# Sends `request` on `conn` and returns once the response head arrives. `pooled`
+# marks a request from the client pool: a stream it gives up unanswered retires
+# the connection, and a connection that takes no stream for it throws
+# `_H2StreamNotOpenedError`.
 function _h2_roundtrip_incoming!(
     conn::H2Connection,
     request::Request;
@@ -2036,10 +2093,8 @@ function _h2_roundtrip_incoming!(
     pooled::Bool=false,
 )::_IncomingResponse
     request_ctx = get_request_context(request)
-    if canceled(request_ctx)
-        throw(_canceled_error(request_ctx))
-    end
     headers = try
+        canceled(request_ctx) && throw(_canceled_error(request_ctx))
         _request_headers_for_h2(conn.address, request, conn.secure)
     catch
         pending_slot_claimed && _release_h2_pending_slot!(conn)
@@ -2055,7 +2110,7 @@ function _h2_roundtrip_incoming!(
     # allocate an ID and then race to acquire write_lock, the wire order can be
     # inverted and the peer treats the lower-numbered stream as implicitly
     # closed (then sends GOAWAY when frames arrive on it).
-    stream_state = _register_stream_and_send_headers!(conn, request, headers; pending_slot_claimed)
+    stream_state = _register_stream_and_send_headers!(conn, request, headers; pending_slot_claimed, pooled)
     cancel_cb = let conn = conn, stream_state = stream_state, request_ctx = request_ctx
         () -> begin
             _set_stream_error!(stream_state, _canceled_error(request_ctx))

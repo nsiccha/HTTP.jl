@@ -3237,6 +3237,62 @@ function _build_bare_h2_connection()
     return conn, cleanup
 end
 
+# A request whose write deadline passed while it waited (here: set in the past)
+# fails on its own. Writing would fail before a byte went out, and failing the
+# shared connection for that would end every other response on it.
+@testset "HTTP/2 request past its write deadline leaves the connection to the others" begin
+    gate = Channel{Nothing}(1)
+    server = HT.listen!("127.0.0.1", 0; listenany = true) do stream
+        req = HT.startread(stream)
+        HT.setstatus(stream, 200)
+        HT.startwrite(stream)
+        if req.target == "/slow"
+            write(stream, "first;")
+            take!(gate)
+            write(stream, "second;")
+        else
+            write(stream, "ok")
+        end
+        return nothing
+    end
+    address = HT.server_addr(server)
+    conn = HT.connect_h2!(address; secure = false)
+    request(target; method = "GET", body = HT.EmptyBody(), content_length = 0) =
+        HT.Request(method, target; host = address, body, content_length)
+    try
+        slow = HT.h2_roundtrip!(conn, request("/slow"))
+        # The deadline has passed before the request writes its HEADERS.
+        late = request("/late")
+        HT.set_deadline!(HT.get_request_context(late), 1)
+        @test_throws Reseau.IOPoll.DeadlineExceededError HT.h2_roundtrip!(conn, late)
+        # It passes after the HEADERS, before the first DATA frame; the send
+        # window it reserved goes back.
+        window = lock(() -> conn.conn_send_window, conn.state_lock)
+        produced = Ref(false)
+        upload_ref = Ref{HT.Request}()
+        body = HT.CallbackBody(dst -> begin
+            produced[] && return 0
+            produced[] = true
+            HT.set_deadline!(HT.get_request_context(upload_ref[]), 1)
+            copyto!(dst, 1, codeunits("data"), 1, 4)
+            return 4
+        end, () -> nothing)
+        upload = request("/upload"; method = "POST", body, content_length = -1)
+        upload_ref[] = upload
+        @test_throws Reseau.IOPoll.DeadlineExceededError HT.h2_roundtrip!(conn, upload)
+        @test lock(() -> conn.conn_send_window, conn.state_lock) == window
+        put!(gate, nothing)
+        @test String(_read_all_h2_body(slow.body)) == "first;second;"
+        @test !(@atomic conn.closed)
+        @test String(_read_all_h2_body(HT.h2_roundtrip!(conn, request("/ok")).body)) == "ok"
+    finally
+        isready(gate) || HTTP.@try_ignore put!(gate, nothing)
+        close(conn)
+        HT.forceclose(server)
+        HTTP.@try_ignore wait(server.serve_task::Task)
+    end
+end
+
 @testset "HTTP/2 client send-window waits end on credit, send close, or the deadline" begin
     conn, cleanup = _build_bare_h2_connection()
     try
@@ -4198,5 +4254,81 @@ end
         close(client)
         HT.forceclose(server)
         wait(server)
+    end
+end
+
+@testset "HTTP/2 resend preserves the POST body when the next connection negotiates HTTP/1.1" begin
+    listener = ND.listen("tcp", "127.0.0.1:0"; backlog = 8)
+    port = Int((NC.addr(listener)::NC.SocketAddrV4).port)
+    url = "https://127.0.0.1:$port/"
+    config(protocol) = TL.Config(verify_peer = false, cert_file = _TLS_CERT_PATH,
+                                 key_file = _TLS_KEY_PATH, alpn_protocols = [protocol])
+    # Only the first connection speaks HTTP/2. Read the POST to its end before
+    # rejecting it so its body cursor is exhausted when the client resends it.
+    h2 = Threads.@spawn begin
+        conn = TL.server(NC.accept(listener), config("h2"))
+        try
+            _read_exact_h2_tcp!(conn, length(HT._H2_PREFACE))
+            reader = HT._ConnReader(conn)
+            _write_frame_to_conn!(conn, HT.SettingsFrame(false, Pair{UInt16,UInt32}[]))
+            first = _read_next_headers_frame!(reader)
+            encoded = HT.encode_header_block(HT.Encoder(), HT.HeaderField[HT.HeaderField(":status", "200", false)])
+            _write_frame_to_conn!(conn, HT.HeadersFrame(first.stream_id, true, true, encoded))
+            flush(conn)
+            post = _read_next_headers_frame!(reader)
+            data = UInt8[]
+            while true
+                frame = HT.read_frame!(reader)
+                frame isa HT.DataFrame && frame.stream_id == post.stream_id || continue
+                append!(data, frame.data)
+                frame.end_stream && break
+            end
+            _write_frame_to_conn!(conn, HT.GoAwayFrame(first.stream_id, UInt32(0), UInt8[]))
+            flush(conn)
+            String(data)
+        finally
+            HTTP.@try_ignore TL.close(conn)
+        end
+    end
+    client = HT.Client(transport = HT.Transport(tls_config = TL.Config(verify_peer = false, server_name = "localhost")),
+                       prefer_http2 = true)
+    server = nothing
+    try
+        opts = (; client, protocol = :auto, retry = false, request_timeout = 30)
+        @test HT.request("GET", url; opts...).proto_major == 2
+        server = HT.serve!(TL.Listener(listener, config("http/1.1"))) do request
+            HT.Response(200, String(request.body))
+        end
+        response = HT.request("POST", url, Pair{String,String}[], "ping"; opts...)
+        @test fetch(h2) == "ping"
+        @test response.proto_major == 1
+        @test String(response.body) == "ping"
+    finally
+        close(client)
+        if server === nothing
+            HTTP.@try_ignore NC.close(listener)
+        else
+            HT.forceclose(server)
+            wait(server)
+        end
+        HTTP.@try_ignore wait(h2)
+    end
+end
+
+@testset "Canceling before HTTP/2 stream registration returns the reserved slot" begin
+    conn, cleanup = _build_bare_h2_connection()
+    try
+        conn.peer_max_concurrent_streams = 1
+        request = HT.Request("GET", "/"; host = conn.address)
+        @test HT._try_claim_h2_pending_slot!(conn)
+        HT.cancel!(HT.get_request_context(request))
+        @test_throws HT.CanceledError HT._h2_roundtrip_incoming!(
+            conn, request; pending_slot_claimed = true, pooled = true,
+        )
+        @test conn.pending_stream_count == 0
+        @test HT._try_claim_h2_pending_slot!(conn)
+        HT._release_h2_pending_slot!(conn)
+    finally
+        cleanup()
     end
 end
