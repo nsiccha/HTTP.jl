@@ -3,106 +3,15 @@
   "line": {
     "repo": "nsiccha/HTTP.jl",
     "ref": "dogfood",
-    "sha": "40f0158274e82a6a83845b9a612d286c6451025a"
+    "sha": "b5caded7038fc2862bd619851aa138e0d9c6d291"
   },
   "upstream": {
     "repo": "JuliaWeb/HTTP.jl",
     "ref": "master",
     "sha": "2581f3d261f3176b0b08d161bd6bfeb411a499a3"
   },
-  "prepared_at": "2026-12-12T19:44:11Z",
+  "prepared_at": "2026-12-22T12:12:30Z",
   "problems": [
-    {
-      "id": "unnamed-form-data",
-      "role": "fix",
-      "title": "Allow callers to detect an unnamed multipart form field",
-      "summary": "The default parser can return a partial form after dropping an unnamed field. Upstream closed issue #1569 by documenting this behavior. This fork chooses strict parsing.",
-      "repairs": [],
-      "upstream_refs": [
-        {
-          "url": "https://github.com/JuliaWeb/HTTP.jl/issues/1569",
-          "relation": "reports"
-        },
-        {
-          "url": "https://github.com/JuliaWeb/HTTP.jl/pull/1571",
-          "relation": "related"
-        }
-      ],
-      "fix": {
-        "branch": "dogfood",
-        "commits": [
-          {
-            "sha": "21b98f8c2a341faac2619358bef6df3855f37c9f",
-            "title": "Integrate strict form parsing with HTTP 2.16 and its multipart/mixed handling",
-            "original": [
-              "4297c7153f8d30759b06d3430ac8fe5a80b73869"
-            ]
-          }
-        ],
-        "why_together": "The first-parent change of merge 21b98f8c2a341faac2619358bef6df3855f37c9f (git cherry-pick -m 1) is the multipart fix prepared against its historical first parent 751eb0883651a6d88fe958cf74b98958e73f223f. The original topic commit applies to 2.15.2. The current dogfood line retains this policy on upstream master after HTTP 2.17.1."
-      },
-      "depends_on": [],
-      "requires": [],
-      "validation": [
-        {
-          "base": "2581f3d261f3176b0b08d161bd6bfeb411a499a3",
-          "tests": [
-            "test/http_multipart_tests.jl",
-            "test/http_server_http1_tests.jl",
-            "test/http2_server_tests.jl"
-          ],
-          "result": "passed",
-          "detail": "1573 checks passed across 3 files. Replaying the HTTP fixes on the new upstream tip reproduced the merge tree after resolving the release metadata and HTTP/1 helper changes. Tested dogfood commit 40f0158274e82a6a83845b9a612d286c6451025a.",
-          "julia": "1.10.12"
-        },
-        {
-          "base": "c0707c0614794bfe989c1852819f6dc931f18c80",
-          "julia": "1.10.12",
-          "result": "passed",
-          "tests": [
-            "test/http_multipart_tests.jl",
-            "test/http_server_http1_tests.jl",
-            "test/http2_server_tests.jl"
-          ],
-          "detail": "All 1,565 checks in the three files passed on Linux (438 multipart, 661 HTTP/1 server, 466 HTTP/2 server). The indexed first-parent fix applied to upstream master with conflicts only in the release metadata (CHANGELOG.md and Project.toml), and its code and tests are those of the tested tree. Tested dogfood commit 08901c1400b6fec0b4b743ef60a79c07ac4a01c4."
-        },
-        {
-          "base": "9e5fcace0791799ec73ea1b69ed19cf85373796f",
-          "julia": "1.10.12",
-          "result": "passed",
-          "tests": [
-            "test/http_multipart_tests.jl",
-            "test/http_server_http1_tests.jl"
-          ],
-          "detail": "438 multipart and 643 HTTP/1 server checks passed on Linux. Tested dogfood commit 1cd57c58a1dbf0f58aec4d418455d124af8e7362."
-        },
-        {
-          "base": "81afc05e2cb11a806fa93a07b0cda4333f86eb17",
-          "result": "passed",
-          "julia": "1.10.12",
-          "tests": [
-            "test/http_multipart_tests.jl",
-            "test/http_server_http1_tests.jl",
-            "test/http2_server_tests.jl"
-          ],
-          "detail": "All 1,530 checks in the three files passed on Linux (438 multipart, 643 HTTP/1 server, 449 HTTP/2 server). The indexed first-parent fix applied to upstream master and reproduced the tested tree. Tested dogfood commit 6f7e117f4adabfaa180db7ba0df0ed3de0b630d1."
-        },
-        {
-          "base": "751eb0883651a6d88fe958cf74b98958e73f223f",
-          "tests": [
-            "test/http_multipart_tests.jl"
-          ],
-          "result": "passed",
-          "detail": "438 checks passed, including 308 checks in the unnamed-field test set. The wider HTTP suite was outside this run. Tested dogfood commit 21b98f8c2a341faac2619358bef6df3855f37c9f.",
-          "julia": "1.10.12"
-        }
-      ],
-      "draft": {
-        "title": "Allow callers to detect an unnamed multipart form field",
-        "body": "HTTP 2.16 on Julia 1.10.12 documents that an unnamed field in a multipart form is skipped (#1569, #1571). An application that needs to validate the complete form cannot distinguish a missing field from one the parser discarded.\n\n**Example.** In memory, pass a form containing two text parts to `HTTP.parse_multipart_form`. Give one part the field name `message` and omit the name parameter from the other. The result contains only `message`. A strict caller expects the parser to report the incomplete form. An explicitly empty field name is a separate case.\n\n**Fork behavior.** The form-data parser reports a missing disposition or name. An explicitly empty name is accepted, and ordinary headerless multipart/mixed data still parses. An opt-in strict mode could provide that signal to upstream callers while preserving the documented default.",
-        "prepared_at": "2026-11-18T12:00:08Z"
-      }
-    },
     {
       "id": "streaming-prefix-reads",
       "role": "fix",
@@ -134,11 +43,22 @@
             "original": []
           }
         ],
-        "why_together": "The first commit changes both HTTP/1 body-reader paths, adds regressions and release metadata; the second makes the complete-body test control close its connection. The third adds the changelog line for the server-side effect on `readbytes!`. The first two were written on upstream HTTP 2.17.1. On upstream master c0707c0614794bfe989c1852819f6dc931f18c80 they meet one conflict in src/http1.jl, where upstream added `_set_head_response_content_length!` directly above the function the fix renames to `_read_body_bytes!`; keeping both gives the tested code. They preserve the branch's separate multipart parsing policy."
+        "why_together": "The first commit changes both HTTP/1 body-reader paths, adds regressions and release metadata; the second makes the complete-body test control close its connection. The third adds the changelog line for the server-side effect on `readbytes!`. The first two were written on upstream HTTP 2.17.1. On upstream master c0707c0614794bfe989c1852819f6dc931f18c80 they meet one conflict in src/http1.jl, where upstream added `_set_head_response_content_length!` directly above the function the fix renames to `_read_body_bytes!`; keeping both gives the tested code."
       },
       "depends_on": [],
       "requires": [],
       "validation": [
+        {
+          "base": "2581f3d261f3176b0b08d161bd6bfeb411a499a3",
+          "tests": [
+            "test/http_streaming_reads_tests.jl",
+            "test/http_multipart_tests.jl",
+            "test/http_forms_tests.jl"
+          ],
+          "result": "passed",
+          "detail": "387 checks passed on Linux: 55 streaming, 134 multipart, 198 forms. This commit returns multipart parsing to upstream's behavior and leaves the streaming code as it was. Tested dogfood commit b5caded7038fc2862bd619851aa138e0d9c6d291.",
+          "julia": "1.10.12"
+        },
         {
           "base": "2581f3d261f3176b0b08d161bd6bfeb411a499a3",
           "tests": [
