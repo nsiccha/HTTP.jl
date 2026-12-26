@@ -3,14 +3,14 @@
   "line": {
     "repo": "nsiccha/HTTP.jl",
     "ref": "dogfood",
-    "sha": "b5caded7038fc2862bd619851aa138e0d9c6d291"
+    "sha": "54ec947ecaaf0d9139d0c8839965b567c0205597"
   },
   "upstream": {
     "repo": "JuliaWeb/HTTP.jl",
     "ref": "master",
-    "sha": "2581f3d261f3176b0b08d161bd6bfeb411a499a3"
+    "sha": "de351a9285aae38eed2721c129c1d7a1d5a69342"
   },
-  "prepared_at": "2026-12-22T12:12:30Z",
+  "prepared_at": "2026-12-26T12:00:58Z",
   "problems": [
     {
       "id": "streaming-prefix-reads",
@@ -43,11 +43,28 @@
             "original": []
           }
         ],
-        "why_together": "The first commit changes both HTTP/1 body-reader paths, adds regressions and release metadata; the second makes the complete-body test control close its connection. The third adds the changelog line for the server-side effect on `readbytes!`. The first two were written on upstream HTTP 2.17.1. On upstream master c0707c0614794bfe989c1852819f6dc931f18c80 they meet one conflict in src/http1.jl, where upstream added `_set_head_response_content_length!` directly above the function the fix renames to `_read_body_bytes!`; keeping both gives the tested code."
+        "why_together": "The first commit changes the two HTTP/1 body readers and adds regression tests. The second closes the control connection after a complete response. On HTTP 2.18.0, replay the src and test changes with one line of context. Keep the upstream version. The third commit records the server readbytes! behaviour in the fork’s earlier release notes."
       },
       "depends_on": [],
       "requires": [],
       "validation": [
+        {
+          "base": "de351a9285aae38eed2721c129c1d7a1d5a69342",
+          "tests": [
+            "Loopback prefix reads with fixed and chunked response bodies",
+            "test/http_streaming_reads_tests.jl",
+            "test/http1_wire_tests.jl",
+            "test/http_multipart_tests.jl",
+            "test/http_response_coalesce_tests.jl",
+            "test/http_compression_tests.jl",
+            "test/http_server_http1_tests.jl",
+            "test/http_client_transport_tests.jl",
+            "test/http2_server_tests.jl"
+          ],
+          "result": "passed",
+          "detail": "2560 assertions passed in eight test files. The probe returned 1234 on the first four-byte read for a complete response, a long fixed-length response and a chunk with the rest withheld. The two streaming patches reproduced the merged source and tests on 2.18.0. Tested dogfood commit 54ec947ecaaf0d9139d0c8839965b567c0205597.",
+          "julia": "1.10.12"
+        },
         {
           "base": "2581f3d261f3176b0b08d161bd6bfeb411a499a3",
           "tests": [
