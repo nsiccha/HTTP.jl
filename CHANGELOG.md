@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `HTTP.Handlers.compression_middleware` compresses responses such as JSON and
+  HTML for clients that accept gzip. It also compresses streamed bodies,
+  including files served by `HTTP.fileserver`, and adjusts cache headers and
+  body lengths. ([#654])
+
 ### Fixed
 - A response without `Content-Length` or chunking, such as one to an HTTP/1.0
   request, whose body fails partway now ends with a connection reset instead
@@ -61,7 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `max_conns_per_host` at once, with its `CanceledError`. Before, the request
   kept waiting until a connection freed up or its deadline passed. ([#1592])
 
-## [v2.17.2] - 2026-12-03
+## v2.17.2 (dogfood branch) - 2026-12-03
 
 ### Fixed
 - HTTP/1 streaming body reads return available payload bytes without waiting to
@@ -1696,6 +1702,7 @@ See changes for 0.9.15: this release is equivalent to 0.9.15 with [#752] reverte
 [#640]: https://github.com/JuliaWeb/HTTP.jl/issues/640
 [#647]: https://github.com/JuliaWeb/HTTP.jl/issues/647
 [#648]: https://github.com/JuliaWeb/HTTP.jl/issues/648
+[#654]: https://github.com/JuliaWeb/HTTP.jl/issues/654
 [#666]: https://github.com/JuliaWeb/HTTP.jl/issues/666
 [#674]: https://github.com/JuliaWeb/HTTP.jl/issues/674
 [#675]: https://github.com/JuliaWeb/HTTP.jl/issues/675

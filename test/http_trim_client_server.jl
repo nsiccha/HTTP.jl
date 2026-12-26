@@ -34,7 +34,7 @@ function run_http_trim_client_server()::Nothing
         end
     finally
         # graceful close: also notifies open HTTP/2 connections to shut down
-        server === nothing || close(server::HT.Server)
+        server === nothing || close(server::HT.Server; timeout = 5.0)
         yield()
         GC.gc()
         HTTP.@try_ignore Reseau.IOPoll.shutdown!()
@@ -73,7 +73,7 @@ function run_http_trim_stream_body_reads()::Nothing
             occursin("hello", response) || error("request body not echoed: $(repr(response))")
         end
     finally
-        server === nothing || close(server::HT.Server)
+        server === nothing || close(server::HT.Server; timeout = 5.0)
     end
     return nothing
 end
@@ -111,7 +111,43 @@ function run_http_trim_streamhandler()::Nothing
         )
         occursin("\r\n\r\n127.0.0.1:", response) || error("peer address not echoed: $(repr(response))")
     finally
-        server === nothing || close(server::HT.Server)
+        server === nothing || close(server::HT.Server; timeout = 5.0)
+    end
+    return nothing
+end
+
+# The compression middleware with a body in memory and with a streamed one, for a
+# client that accepts gzip and for one that does not.
+function run_http_trim_compression()::Nothing
+    text = repeat("hello ", 1000)
+    path = tempname() * ".txt"
+    write(path, text)
+    handler = HT.Handlers.compression_middleware() do request
+        request.target == "/file" && return HT.servefile(request, path)
+        return HT.Response(200, ["Content-Type" => "text/plain"], text)
+    end
+    server = nothing
+    try
+        server = HT.serve!(handler, "127.0.0.1", 0; listenany = true)
+        port = HT.port(server)
+        for target in ("/text", "/file"), encoding in ("gzip", "identity")
+            response = trim_raw_http_exchange(port,
+                "GET $(target) HTTP/1.1\r\n" *
+                "Host: 127.0.0.1:$(port)\r\n" *
+                "Accept-Encoding: $(encoding)\r\n" *
+                "Connection: close\r\n" *
+                "\r\n",
+            )
+            startswith(response, "HTTP/1.1 200 OK\r\n") || error("expected 200 response, got $(repr(first(response, 100)))")
+            occursin("Vary: Accept-Encoding\r\n", response) || error("no Vary header for $(target)")
+            compressed = occursin("Content-Encoding: gzip\r\n", response)
+            compressed == (encoding == "gzip") || error("$(target) was sent in the wrong form for $(encoding)")
+            compressed && ncodeunits(response) > 1000 && error("$(target) did not get smaller")
+            compressed || endswith(response, text) || error("unexpected $(target) body")
+        end
+    finally
+        server === nothing || close(server::HT.Server; timeout = 5.0)
+        rm(path; force = true)
     end
     return nothing
 end
@@ -121,6 +157,7 @@ function @main(args::Vector{String})::Cint
     # Before the client/server run, which shuts the Reseau runtime down.
     run_http_trim_stream_body_reads()
     run_http_trim_streamhandler()
+    run_http_trim_compression()
     run_http_trim_client_server()
     return 0
 end

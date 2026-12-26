@@ -53,7 +53,7 @@ mutable struct _ServerConn
     lock::ReentrantLock
     shutdown_hook::Union{Nothing,_H2ShutdownHook}
     @atomic state::_ConnState.T
-    @atomic state_unix_sec::Int64
+    const accepted_unix_sec::Int64
 end
 
 Base.hash(conn::_ServerConn, h::UInt) = hash(objectid(conn), h)
@@ -458,7 +458,6 @@ end
 
 @inline function _set_conn_state!(conn::_ServerConn, state::_ConnState.T)::Nothing
     @atomic :release conn.state = state
-    @atomic :release conn.state_unix_sec = floor(Int64, time())
     return nothing
 end
 
@@ -728,9 +727,14 @@ function _server_conns(server::Server)::Vector{_ServerConn}
     return tracked
 end
 
-function _request_conn_shutdowns!(server::Server)::Nothing
+function _request_conn_shutdowns!(server::Server, deadline_ns::Int64=Int64(0))::Nothing
     for tracked in _server_conns(server)
-        _notify_conn_shutdown!(tracked, _server_write_deadline_ns(server))
+        write_deadline = _server_write_deadline_ns(server)
+        if deadline_ns > 0
+            Int64(time_ns()) >= deadline_ns && break
+            write_deadline = write_deadline == 0 ? deadline_ns : min(write_deadline, deadline_ns)
+        end
+        _notify_conn_shutdown!(tracked, write_deadline)
     end
     return nothing
 end
@@ -777,7 +781,7 @@ function _close_idle_conns!(server::Server)::Bool
             continue
         end
         if state == _ConnState.NEW
-            state_sec = @atomic :acquire tracked.state_unix_sec
+            state_sec = tracked.accepted_unix_sec
             if state_sec != 0 && state_sec < now_sec - 5
                 _close_server_conn!(tracked)
             end
@@ -807,7 +811,7 @@ Stop `server` at once: stop accepting connections and close every open
 connection, including those with requests in progress.
 """
 function forceclose(server::Server)::Nothing
-    initiated = _begin_shutdown!(server)
+    _begin_shutdown!(server)
     _close_listener!(server)
     for tracked in _server_conns(server)
         _close_server_conn!(tracked)
@@ -818,24 +822,38 @@ function forceclose(server::Server)::Nothing
 end
 
 """
-    close(server)
+    close(server; timeout=nothing)
 
-Gracefully stop accepting new connections, wait for active work to quiesce, and
-then close the remaining tracked connections.
+Stop accepting connections and allow active requests to finish. With a finite,
+nonnegative `timeout` in seconds, close the remaining connections when that
+grace period ends. Zero gives no grace period. By default there is no deadline.
+
+Closing a connection does not interrupt a handler performing unrelated work.
 """
-function Base.close(server::Server)::Nothing
-    state = _server_state(server)
-    state == _ServerState.CLOSED && return nothing
-    initiated = _begin_shutdown!(server)
+function Base.close(server::Server; timeout::Union{Nothing,Real}=nothing)::Nothing
+    deadline_ns = Int64(0)
+    if timeout !== nothing
+        isfinite(timeout) && timeout >= 0 || throw(ArgumentError("close timeout must be finite and nonnegative"))
+        start_ns = Int64(time_ns())
+        budget = Float64(timeout) * 1.0e9
+        deadline_ns = budget >= typemax(Int64) - start_ns ? typemax(Int64) : start_ns + round(Int64, budget)
+    end
+    _server_state(server) == _ServerState.CLOSED && return nothing
+    _begin_shutdown!(server)
     _close_listener!(server)
-    _request_conn_shutdowns!(server)
+    _request_conn_shutdowns!(server, deadline_ns)
     wait(server)
     poll_s = 0.001
     while true
-        _request_conn_shutdowns!(server)
+        _request_conn_shutdowns!(server, deadline_ns)
         _close_idle_conns!(server) && break
+        if deadline_ns > 0
+            remaining_ns = deadline_ns - Int64(time_ns())
+            remaining_ns <= 0 && return forceclose(server)
+            poll_s = min(poll_s, remaining_ns * 1.0e-9)
+        end
         IOPoll.sleep(poll_s)
-        poll_s < 0.5 && (poll_s = min(poll_s * 2, 0.5))
+        poll_s = min(poll_s * 2, 0.5)
     end
     _set_server_state!(server, _ServerState.CLOSED)
     return nothing
@@ -1247,10 +1265,11 @@ function _drain_before_close!(conn::Union{TCP.Conn,TLS.Conn})::Nothing
     return nothing
 end
 
-function _serve_conn!(server::Server, tracked::_ServerConn)::Nothing
+# Pass the accepted socket directly so the task specializes on its transport
+# even though the server tracks both TCP and TLS in the same collection.
+function _serve_conn!(server::Server, tracked::_ServerConn, conn::Union{TCP.Conn,TLS.Conn})::Nothing
     entered_helper = false
     try
-        conn = tracked.conn
         if conn isa TLS.Conn
             _set_read_deadline_for_header!(server, conn::TLS.Conn)
             # TLS needs an explicit handshake here so ALPN can pick h2 vs h1
@@ -1494,7 +1513,7 @@ function _serve_listener!(server::Server, listener::Union{TCP.Listener,TLS.Liste
         accept_delay_s = 0.0
         tracked = _ServerConn(conn, ReentrantLock(), nothing, _ConnState.NEW, floor(Int64, time()))
         _track_conn!(server, tracked)
-        @_spawn_interactive _serve_conn!(server, tracked)
+        @_spawn_interactive _serve_conn!(server, tracked, conn)
     end
     return nothing
 end
@@ -2065,8 +2084,8 @@ function precompile_server(::Type{F}) where {F}
     for L in (TCP.Listener, TLS.Listener)
         ok &= precompile(_serve_listener!, (S, L, Threads.Event))
     end
-    ok &= precompile(_serve_conn!, (S, _ServerConn))
     for C in (TCP.Conn, TLS.Conn)
+        ok &= precompile(_serve_conn!, (S, _ServerConn, C))
         ok &= precompile(_handle_h2_stream!, (
             S, _ServerConn, C, ReentrantLock, _H2SendWindowState, ReentrantLock,
             Dict{UInt32,_H2ServerStreamState}, UInt32, _H2ServerStreamState, Vector{HeaderField},
